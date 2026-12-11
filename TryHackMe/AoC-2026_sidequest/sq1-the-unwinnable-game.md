@@ -81,7 +81,7 @@ try:
     for name, value in response.headers.items():
         print(f"    {name}: {value}")
 
-    print("\n[+] Body preview:")
+    print("\\n[+] Body preview:")
     print(response.text[:1000])
 except requests.RequestException as error:
     print(f"[-] Request failed: {error}")
@@ -144,15 +144,15 @@ source = Path("app.js").read_text(encoding="utf-8", errors="replace")
 
 # Remove quoted strings first to reduce some false matches.
 without_strings = re.sub(
-    r'''(["'`])(?:\\.|(?!\1).)*?\1''',
+    r'''(["'`])(?:\\\\.|(?!\\1).)*?\\1''',
     '""',
     source,
     flags=re.DOTALL,
 )
 
 patterns = [
-    r"//[^\n]*",
-    r"/\*[\s\S]*?\*/",
+    r"//[^\\n]*",
+    r"/\\*[\\s\\S]*?\\*/",
 ]
 
 for pattern in patterns:
@@ -208,4 +208,4 @@ All five flags were recovered, completing **SQ1: The Unwinnable Game**, the Side
 
 ---
 
-*Write-up by Lord Kraken*
+*Write-up by LordKraken*

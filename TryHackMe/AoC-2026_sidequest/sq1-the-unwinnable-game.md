@@ -53,6 +53,146 @@ The final stage followed the privileged maintenance/runner workflow. The challen
 
 **Takeaway:** Maintenance jobs and privileged automation need strict ownership and permission checks. Never let lower-privileged users influence privileged task execution.
 
+## Python Helpers for Beginners
+
+The room notes above summarize the stages, but the exact request URLs, parameter names, stream format, and runner interface were not preserved in this write-up. The snippets below are therefore **reusable learning helpers**, not claimed to be the exact exploit scripts used to obtain the flags. Replace the placeholders only with values observed in your own authorized room session.
+
+### 1. Inspect an HTTP endpoint
+
+Use this to inspect a response's status, headers, and a short preview of its body while investigating an endpoint.
+
+Install the dependency:
+
+```bash
+python3 -m pip install requests
+```
+
+Save as `inspect_endpoint.py`:
+
+```python
+import requests
+
+url = "https://TARGET-HOST/REPLACE-WITH-ENDPOINT"
+
+try:
+    response = requests.get(url, timeout=10)
+    print(f"[+] Status: {response.status_code}")
+    print("[+] Response headers:")
+    for name, value in response.headers.items():
+        print(f"    {name}: {value}")
+
+    print("\n[+] Body preview:")
+    print(response.text[:1000])
+except requests.RequestException as error:
+    print(f"[-] Request failed: {error}")
+```
+
+Run it:
+
+```bash
+python3 inspect_endpoint.py
+```
+
+### 2. List resources referenced by a text stream or playlist
+
+Some streaming formats contain lines that reference other resources. This basic helper prints HTTP(S) resource references found in a text response. It does not assume a particular stream format or automatically download files.
+
+Save as `list_stream_resources.py`:
+
+```python
+import requests
+from urllib.parse import urljoin, urlparse
+
+stream_url = "https://TARGET-HOST/REPLACE-WITH-STREAM"
+
+response = requests.get(stream_url, timeout=10)
+response.raise_for_status()
+
+print(f"[+] Stream status: {response.status_code}")
+print("[+] Referenced resources:")
+
+for line in response.text.splitlines():
+    item = line.strip()
+
+    if not item or item.startswith("#"):
+        continue
+
+    resource_url = urljoin(stream_url, item)
+    if urlparse(resource_url).scheme in ("http", "https"):
+        print(resource_url)
+```
+
+Run it:
+
+```bash
+python3 list_stream_resources.py
+```
+
+Review the output and request only resources that are in scope for the room.
+
+### 3. Search a downloaded JavaScript file for comments
+
+If you have downloaded a JavaScript file during source inspection, this helper prints comment text for manual review. It uses simple regular expressions, so it is a starting point rather than a full JavaScript parser.
+
+Save as `find_js_comments.py`:
+
+```python
+import re
+from pathlib import Path
+
+source = Path("app.js").read_text(encoding="utf-8", errors="replace")
+
+# Remove quoted strings first to reduce some false matches.
+without_strings = re.sub(
+    r'''(["'`])(?:\\.|(?!\1).)*?\1''',
+    '""',
+    source,
+    flags=re.DOTALL,
+)
+
+patterns = [
+    r"//[^\n]*",
+    r"/\*[\s\S]*?\*/",
+]
+
+for pattern in patterns:
+    for match in re.finditer(pattern, without_strings):
+        print(match.group(0))
+        print("-" * 40)
+```
+
+Run it:
+
+```bash
+python3 find_js_comments.py
+```
+
+Manually review any comments you find. Do not assume every comment contains a secret, and do not use discovered credentials outside the authorized challenge.
+
+### 4. Understand why client-side values are untrusted
+
+When testing a score or progress value, first inspect the browser's Network panel to understand the request and identify which values are sent by the client. The following is a **safe local demonstration** of why a server must validate submitted values; it does not target the TryHackMe room.
+
+```python
+# Example of server-side validation logic.
+# Never accept a client-submitted score as proof of completion.
+
+def calculate_score(correct_answers: int, total_questions: int) -> int:
+    if total_questions <= 0:
+        raise ValueError("total_questions must be positive")
+
+    if not 0 <= correct_answers <= total_questions:
+        raise ValueError("Invalid answer count")
+
+    return round((correct_answers / total_questions) * 100)
+
+
+score = calculate_score(correct_answers=7, total_questions=10)
+print(f"Validated score: {score}%")
+```
+
+The key principle: the server should derive or independently verify important values instead of trusting a score or completion flag supplied by the browser.
+
 ## Key Lessons
 
 - Never trust client-side state for authorization, scoring, or completion.

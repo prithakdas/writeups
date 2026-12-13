@@ -4,7 +4,7 @@
 **Event:** Sidequests 2026 — Advent of Cyber 2026 sidequest  
 **Difficulty:** Medium  
 **Category:** File Forensics  
-**Room:** SQ2: Box Office
+**Room:** [SQ2: Box Office](https://tryhackme.com/room/sq2-box-office-4npjbgdt)
 
 > This write-up documents the forensic approach used to inspect the Yeti's video message, identify an embedded executable, and recover the room code. Run the techniques only against files provided by the authorized TryHackMe room.
 
@@ -55,7 +55,7 @@ xxd -g 1 challenge.mp4 | less
 You can also search for common binary signatures:
 
 ```bash
-grep -aob $'\x7fELF' challenge.mp4
+grep -aob $'\\x7fELF' challenge.mp4
 ```
 
 The ELF magic value is:
@@ -113,7 +113,7 @@ The following commands are useful when investigating a media file that may conta
 | `file challenge.mp4` | Identify the file type |
 | `ffprobe -v error -show_format -show_streams challenge.mp4` | Inspect media streams and container metadata |
 | `xxd -g 1 challenge.mp4` | Inspect the raw bytes |
-| `grep -aob $'\x7fELF' challenge.mp4` | Locate ELF magic bytes |
+| `grep -aob $'\\x7fELF' challenge.mp4` | Locate ELF magic bytes |
 | `readelf -h extracted.elf` | Inspect the ELF header |
 | `strings -a extracted.elf` | Search for printable strings |
 

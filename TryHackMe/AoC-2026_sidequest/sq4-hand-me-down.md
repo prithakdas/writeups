@@ -414,18 +414,9 @@ C:\Users\Administrator
 
 The current user cannot necessarily read the Administrator profile directly. We will run the directory listing through the SYSTEM process-creation helper.
 
-### Step 14. List the Administrator Desktop as SYSTEM
+### Step 14. Prepare to inspect the Administrator Desktop
 
-Run:
-
-```powershell
-$proof = "C:\Users\Public\sq4-admin-desktop.txt"
-$command = 'dir /a "C:\Users\Administrator\Desktop" > "' + $proof + '" 2>&1'
-
-[SQ4SystemSpawn]::Run($duplicated, $proof)
-```
-
-**Important:** The helper above runs `whoami` and does not accept an arbitrary command. For the directory listing and root-flag read, use the command-capable helper in the next step instead.
+The `SQ4SystemSpawn` helper from Step 11 is specifically for running `whoami` as proof of SYSTEM execution. It does not accept an arbitrary command. To list the Administrator Desktop and read the flag, first add the command-capable helper in Step 15, then follow Steps 16 and 17 in order.
 
 ### Step 15. Add a helper that runs a chosen command as SYSTEM
 

@@ -6,13 +6,13 @@
 **Category:** Windows Reverse Engineering  
 **Room:** [SQ4: Hand-Me-Down](https://tryhackme.com/)
 
-> This write-up records the investigation performed in the authorized TryHackMe environment. The user flag has been recovered. The root-flag stage is still in progress, so this is a work-in-progress record rather than a claim of full room completion.
+> This write-up documents the investigation and successful privilege escalation performed in the authorized TryHackMe environment. Both the user and root flags were recovered, and SYSTEM execution was explicitly verified.
 
 ## Overview
 
-The challenge involves investigating the Timberline Device Health components on a Windows target. The investigation covered a crash dump, service configuration, process privileges, a debug-mode trigger, and an inherited process handle associated with a LocalSystem service.
+The challenge involves investigating the Timberline Device Health components on a Windows target. The attack path starts with a crash dump containing sensitive memory data, then moves through service configuration, a writable logs directory, debug-mode behavior, and an inherited process handle.
 
-The user flag was recovered from a Windows crash dump. Further investigation identified a debug tray process with a handle referring to the SYSTEM service process. The root-flag escalation is not yet confirmed.
+The debug tray process runs as the interactive user but holds a full-access process handle to the LocalSystem service process. By duplicating that handle into the current process and using it as the parent-process attribute when creating a new process, a command shell is spawned with the SYSTEM token.
 
 ## Challenge Details
 
@@ -37,7 +37,7 @@ The investigation identified a crash dump under the Timberline Device Health pro
 C:\ProgramData\Timberline Systems\Device Health\crashdumps\svchost.exe.4392.dmp
 ```
 
-The dump was copied to the Desktop and transferred to the Kali analysis machine for offline inspection.
+The dump was copied to the Kali analysis machine for offline inspection.
 
 **Takeaway:** Crash dumps can contain sensitive process memory. Treat them as confidential artifacts and inspect them carefully.
 
@@ -54,8 +54,6 @@ This revealed the user flag:
 ```text
 THM{cr4sh_dump5_n3v3r_f0rg3t}
 ```
-
-<badge>USER FLAG RECOVERED</badge>
 
 **Takeaway:** Windows process dumps may contain Unicode strings and other memory-resident data that are not obvious when viewing the dump as raw binary.
 
@@ -74,7 +72,7 @@ The session was running as:
 tbl-jump-01\testuser
 ```
 
-The visible privilege listing did not show SeDebugPrivilege enabled. This helped establish that simply opening or inspecting a protected SYSTEM process would not be available through the usual debug privilege route.
+The visible privilege listing did not show SeDebugPrivilege enabled. This helped establish that simply opening or inspecting a protected SYSTEM process would not be available through the usual debug-privilege route.
 
 ### 4. Inspect the Timberline service
 
@@ -127,7 +125,7 @@ The tray process token was checked in System Informer. It showed the interactive
 
 **Takeaway:** Always inspect the actual process token. A privileged parent process does not automatically make its child process privileged.
 
-### 6. Inspect the process handle
+### 6. Identify the inherited SYSTEM process handle
 
 System Informer showed a handle in the debug tray process referring to the service process:
 
@@ -150,28 +148,83 @@ Relevant output:
 2D4: Process       svchost.exe(2392)
 ```
 
-The handle value is hexadecimal `0x2D4`. This confirms that the debug tray process has a process handle referring to the service process. System Informer displayed the handle's access as Full control.
+The handle value is hexadecimal `0x2D4`. This confirms that the debug tray process has a process handle referring to the service process.
 
 **Takeaway:** Process handles are capabilities. Their target process and granted access rights matter; a handle held by another process may expose operations that the current user's normal token would not permit directly.
 
-## Current Status
+### 7. Open the tray process and duplicate its handle
 
-| Stage | Status |
+The current user was able to open the tray process with `PROCESS_DUP_HANDLE` access. The handle referring to the service was then duplicated into the current PowerShell process.
+
+The key API operations were:
+
+- `OpenProcess(PROCESS_DUP_HANDLE, ...)` to open the debug tray process.
+- `DuplicateHandle(...)` to copy the tray's handle into the current process.
+
+The duplicate handle was reported as:
+
+```text
+FC4
+```
+
+The duplicated handle was checked with `GetProcessId` and resolved to:
+
+```text
+2392
+```
+
+PID 2392 was the LocalSystem Timberline service process. This validated that the duplicated handle referred to the intended SYSTEM process.
+
+### 8. Create a process using the SYSTEM process as its parent
+
+A process was created using the Windows extended startup information mechanism:
+
+- `InitializeProcThreadAttributeList` initialized the process attribute list.
+- `UpdateProcThreadAttribute` set `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` (`0x00020000`) to the duplicated SYSTEM process handle.
+- `CreateProcessW` launched `cmd.exe` with `EXTENDED_STARTUPINFO_PRESENT` (`0x00080000`).
+
+The process ran:
+
+```cmd
+whoami
+```
+
+Its output was redirected to a file under `C:\Users\Public`, a location readable by the current user.
+
+The resulting output was:
+
+```text
+nt authority\system
+```
+
+This explicitly confirmed that the newly created process was running as **NT AUTHORITY\SYSTEM**. The parent PID alone was not treated as proof; the process token identity was verified from the command output.
+
+### 9. Locate and retrieve the root flag
+
+The Administrator profile was enumerated:
+
+```powershell
+Get-ChildItem C:\Users -Force
+```
+
+The Administrator profile existed. An initial assumption that the flag was named `root.txt` was incorrect. Listing the Desktop through the SYSTEM-created process revealed the actual filename:
+
+```text
+C:\Users\Administrator\Desktop\flag.txt
+```
+
+The file was read through the same verified SYSTEM process-creation method. The root flag was:
+
+```text
+THM{4_d00r_k3pt_0p3n_f0r_y}
+```
+
+## Flags
+
+| Flag | Value |
 |---|---|
-| Crash dump located and transferred | Completed |
-| User flag extracted | Completed |
-| Timberline service configuration inspected | Completed |
-| Debug log trigger identified | Completed |
-| Debug tray process observed | Completed |
-| Handle to LocalSystem service identified | Completed |
-| Root privilege escalation | In progress |
-| Root flag | Pending |
-
-## Root Flag
-
-The root flag has not yet been recovered. The inherited process handle is an important lead, but the exact process-creation or handle-duplication technique must be validated, and the resulting process token must be verified before documenting a successful escalation.
-
-Do not treat the parent PID or the presence of the handle alone as proof of SYSTEM execution.
+| User | `THM{cr4sh_dump5_n3v3r_f0rg3t}` |
+| Root | `THM{4_d00r_k3pt_0p3n_f0r_y}` |
 
 ## Key Lessons
 
@@ -181,17 +234,16 @@ Do not treat the parent PID or the presence of the handle alone as proof of SYST
 - Directory ACLs can expose writable locations that influence application behavior.
 - A debug-mode child process may still run under the interactive user's token.
 - Inspect process handles and granted access rather than assuming access from process ancestry.
-- Verify the token of any newly created process before claiming privilege escalation.
+- A process handle can be duplicated from another process when the necessary access is available.
+- The `PROC_THREAD_ATTRIBUTE_PARENT_PROCESS` process attribute can affect the security context of a newly created process in this challenge.
+- Verify the actual process token with `whoami`; do not treat a parent PID as proof of privilege escalation.
+- Check the exact filename and location of challenge flags rather than assuming they follow a conventional naming pattern.
 
 ## Completion
 
-The user flag for **SQ4: Hand-Me-Down** has been recovered:
+Both flags were successfully recovered, and the SYSTEM token of the spawned process was explicitly verified.
 
-```text
-THM{cr4sh_dump5_n3v3r_f0rg3t}
-```
-
-The root-flag stage remains in progress. This write-up will be updated with the verified escalation steps and root flag after the room is completed.
+**SQ4: Hand-Me-Down — completed.**
 
 ---
 

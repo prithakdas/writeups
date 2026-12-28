@@ -18,8 +18,8 @@ The investigation revolves around Clara Frost, whose laptop appears to have exec
 
 Two important artifacts are provided:
 
-- \`memory.mem\` — A Windows memory image containing evidence of the suspicious process, a sideloaded DLL and an environment variable holding a session value.
-- \`capture.pcapng\` — A network packet capture containing encrypted communication between Clara's laptop and the suspicious server.
+- `memory.mem` — A Windows memory image containing evidence of the suspicious process, a sideloaded DLL and an environment variable holding a session value.
+- `capture.pcapng` — A network packet capture containing encrypted communication between Clara's laptop and the suspicious server.
 
 The investigation involves identifying the suspicious process, examining its loaded DLLs, extracting a hidden token from memory, locating the corresponding TLS communication, recovering a weak RSA private key and decrypting the encrypted server response.
 
@@ -37,8 +37,8 @@ The final flag is recovered by combining the token obtained from memory with an 
 | Estimated duration | 60 minutes |
 | Total flags | 1 |
 | Collectible | Hiking Boots |
-| Memory artifact | \`memory.mem\` |
-| Network artifact | \`capture.pcapng\` |
+| Memory artifact | `memory.mem` |
+| Network artifact | `capture.pcapng` |
 
 ## Attack Path
 
@@ -50,82 +50,82 @@ Fortunately, Volatility 3 was already installed on the target machine, so there 
 
 The installation was located at:
 
-\`\`\`powershell
+```powershell
 C:\Users\Administrator\Desktop\tools\volatility3-2.28.2
-\`\`\`
+```
 
 Navigate to the directory and define the memory image path:
 
-\`\`\`powershell
+```powershell
 cd C:\Users\Administrator\Desktop\tools\volatility3-2.28.2
 
 $mem = "C:\Users\Administrator\Desktop\artifacts\memory.mem"
-\`\`\`
+```
 
 First, identify the operating system and inspect the memory image:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem windows.info
-\`\`\`
+```
 
 The output confirmed that the image belonged to a 64-bit Windows 10 system.
 
 Next, I generated three important forensic reports:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem windows.pstree  > C:\Users\Administrator\Desktop\pstree.txt
 python vol.py -f $mem windows.cmdline > C:\Users\Administrator\Desktop\cmdline.txt
 python vol.py -f $mem windows.netscan > C:\Users\Administrator\Desktop\netscan.txt
-\`\`\`
+```
 
 These plugins provide different perspectives on system activity:
 
 | Plugin | Purpose |
 |---|---|
-| \`windows.info\` | Identifies operating system and memory information |
-| \`windows.pstree\` | Displays the process hierarchy |
-| \`windows.cmdline\` | Extracts process command-line arguments |
-| \`windows.netscan\` | Identifies network connections and associated artifacts |
+| `windows.info` | Identifies operating system and memory information |
+| `windows.pstree` | Displays the process hierarchy |
+| `windows.cmdline` | Extracts process command-line arguments |
+| `windows.netscan` | Identifies network connections and associated artifacts |
 
-**Note:** \`windows.netscan\` can take considerable time because it scans memory for network-related structures. Allow it to finish.
+**Note:** `windows.netscan` can take considerable time because it scans memory for network-related structures. Allow it to finish.
 
 ### 2. Identifying the Suspicious Process
 
 With the command-line report available, I searched for processes running from unusual user directories.
 
-\`\`\`powershell
+```powershell
 Select-String -Path C:\Users\Administrator\Desktop\cmdline.txt -Pattern "clara|depot|Temp|AppData|Downloads"
-\`\`\`
+```
 
 Most results belonged to legitimate applications such as OneDrive, Microsoft Edge and Copilot.
 
 However, one entry immediately stood out:
 
-\`\`\`text
+```text
 8844  DepotView.exe  "C:\Users\clara.frost\AppData\Local\CypherCreek\DepotView\DepotView.exe"
-\`\`\`
+```
 
-The suspicious executable was \`DepotView.exe\`.
+The suspicious executable was `DepotView.exe`.
 
 Its location was:
 
-\`\`\`text
+```text
 C:\Users\clara.frost\AppData\Local\CypherCreek\DepotView\
-\`\`\`
+```
 
 I then cross-checked the process tree:
 
-\`\`\`powershell
+```powershell
 Select-String -Path C:\Users\Administrator\Desktop\pstree.txt -Pattern "DepotView"
-\`\`\`
+```
 
-The parent process was \`explorer.exe\`. This indicated that the application had most likely been launched through Clara's interactive Windows session.
+The parent process was `explorer.exe`. This indicated that the application had most likely been launched through Clara's interactive Windows session.
 
 The suspicious process PID was:
 
-\`\`\`text
+```text
 8844
-\`\`\`
+```
 
 ### 3. Detecting DLL Sideloading
 
@@ -133,23 +133,23 @@ Identifying a suspicious executable is not enough to establish what it actually 
 
 I generated a file scan:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem windows.filescan > C:\Users\Administrator\Desktop\filescan.txt
-\`\`\`
+```
 
 Then searched for relevant files:
 
-\`\`\`powershell
+```powershell
 Select-String -Path C:\Users\Administrator\Desktop\filescan.txt -Pattern "DepotView|CypherCreek"
-\`\`\`
+```
 
 One particularly interesting result appeared:
 
-\`\`\`text
+```text
 \Users\clara.frost\AppData\Local\CypherCreek\DepotView\version.dll
-\`\`\`
+```
 
-The file was named \`version.dll\`.
+The file was named `version.dll`.
 
 Windows applications commonly use system DLLs, and Windows DLL search-order behavior can allow an application to load a malicious DLL placed alongside its executable.
 
@@ -157,22 +157,22 @@ This technique is known as **DLL sideloading**.
 
 The relevant MITRE ATT&CK technique is:
 
-\`\`\`text
+```text
 T1574.002 — DLL Side-Loading
-\`\`\`
+```
 
 To verify whether the process had loaded the suspicious DLL, I used:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem windows.dlllist --pid 8844 | findstr /i "version CypherCreek"
-\`\`\`
+```
 
 The results showed two separate versions of the DLL:
 
-- A fake \`version.dll\` located inside the application's directory.
-- The legitimate Windows \`VERSION.dll\` located in System32.
+- A fake `version.dll` located inside the application's directory.
+- The legitimate Windows `VERSION.dll` located in System32.
 
-This confirmed that \`DepotView.exe\` had loaded an additional DLL from its own application directory.
+This confirmed that `DepotView.exe` had loaded an additional DLL from its own application directory.
 
 ### 4. Extracting the Executable and DLL from Memory
 
@@ -180,27 +180,27 @@ After identifying the suspicious process and DLL, I extracted both from the memo
 
 First, create a directory for the extracted files:
 
-\`\`\`powershell
+```powershell
 mkdir C:\Users\Administrator\Desktop\dumps
-\`\`\`
+```
 
 Dump the process:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem -o C:\Users\Administrator\Desktop\dumps windows.pslist --pid 8844 --dump
-\`\`\`
+```
 
 Dump its associated DLLs:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem -o C:\Users\Administrator\Desktop\dumps windows.dlllist --pid 8844 --dump
-\`\`\`
+```
 
 The extracted files were saved in:
 
-\`\`\`text
+```text
 C:\Users\Administrator\Desktop\dumps
-\`\`\`
+```
 
 I then examined the strings inside the executable.
 
@@ -208,39 +208,39 @@ Windows binaries can contain both ASCII and UTF-16 strings. Therefore, examining
 
 Navigate to the dump directory:
 
-\`\`\`powershell
+```powershell
 cd C:\Users\Administrator\Desktop\dumps
-\`\`\`
+```
 
 Set the executable dump filename:
 
-\`\`\`powershell
+```powershell
 $f = "8844.DepotView.exe.0x7ff63fd20000.dmp"
-\`\`\`
+```
 
 Extract ASCII strings:
 
-\`\`\`powershell
+```powershell
 [regex]::Matches([IO.File]::ReadAllText((Resolve-Path $f), [Text.Encoding]::GetEncoding(28591)), '[\x20-\x7e]{5,}') | % Value
-\`\`\`
+```
 
 Extract UTF-16 strings:
 
-\`\`\`powershell
+```powershell
 [regex]::Matches([IO.File]::ReadAllText((Resolve-Path $f), [Text.Encoding]::Unicode), '[\x20-\x7e]{5,}') | % Value
-\`\`\`
+```
 
 The executable revealed an important server reference:
 
-\`\`\`text
+```text
 Depot server: silent-night.thm
-\`\`\`
+```
 
 It also contained application metadata identifying:
 
-\`\`\`text
+```text
 Cypher Creek Supply Depot
-\`\`\`
+```
 
 This hostname would become important during network traffic analysis.
 
@@ -250,37 +250,37 @@ Next, I examined the extracted DLL.
 
 The filename in this session was:
 
-\`\`\`powershell
+```powershell
 $f = "pid.8844.VERSION.dll.0x17b34097a00.0x7fff00690000.dmp"
-\`\`\`
+```
 
 Extract its ASCII strings:
 
-\`\`\`powershell
+```powershell
 [regex]::Matches([IO.File]::ReadAllText((Resolve-Path $f), [Text.Encoding]::GetEncoding(28591)), '[\x20-\x7e]{5,}') | % Value
-\`\`\`
+```
 
 Extract UTF-16 strings:
 
-\`\`\`powershell
+```powershell
 [regex]::Matches([IO.File]::ReadAllText((Resolve-Path $f), [Text.Encoding]::Unicode), '[\x20-\x7e]{5,}') | % Value
-\`\`\`
+```
 
 Several interesting strings appeared:
 
-\`\`\`text
+```text
 DEPOT_SESSION
 z=y\vm
 DepotToken
-\`\`\`
+```
 
 The DLL also contained references to Windows API functions:
 
-\`\`\`text
+```text
 LoadLibraryW
 GetProcAddress
 GetSystemDirectoryW
-\`\`\`
+```
 
 These findings suggested that the DLL was designed to load or interact with another library while processing an environment variable and some encoded data.
 
@@ -288,23 +288,23 @@ The next step was recovering that environment variable from the process.
 
 ### 6. Recovering the DEPOT_SESSION Value
 
-Volatility 3 provides the \`windows.envars\` plugin, which can extract environment variables associated with a process.
+Volatility 3 provides the `windows.envars` plugin, which can extract environment variables associated with a process.
 
 Run:
 
-\`\`\`powershell
+```powershell
 python vol.py -f $mem windows.envars --pid 8844
-\`\`\`
+```
 
 The output revealed:
 
-\`\`\`text
+```text
 DEPOT_SESSION = CC7F-4E2A-91D3
-\`\`\`
+```
 
 This value was important because the suspicious DLL appeared to use it as a key for decoding embedded data.
 
-However, simply searching for the marker \`z=y\vm\` and treating its location as the beginning of the encoded data did not produce the expected result.
+However, simply searching for the marker `z=y\vm` and treating its location as the beginning of the encoded data did not produce the expected result.
 
 The actual data started two bytes before the marker.
 
@@ -312,11 +312,11 @@ To identify the correct offset, I examined the machine-code references to the da
 
 ### 7. Reverse Engineering the DLL to Find the Correct Offset
 
-Instead of repeatedly guessing XOR keys and offsets, I searched the extracted DLL for x86-64 \`LEA\` instruction patterns referencing the relevant memory locations.
+Instead of repeatedly guessing XOR keys and offsets, I searched the extracted DLL for x86-64 `LEA` instruction patterns referencing the relevant memory locations.
 
-Save the following as \`find_blob_offset.py\`:
+Save the following as `find_blob_offset.py`:
 
-\`\`\`python
+```python
 import glob
 
 f = glob.glob('pid.8844.VERSION.dll*.dmp')[0]
@@ -341,17 +341,17 @@ for i in range(0x1000, len(d) - 7):
             found += 1
 
 print('refs found', found)
-\`\`\`
+```
 
 Run:
 
-\`\`\`powershell
+```powershell
 python find_blob_offset.py
-\`\`\`
+```
 
 The output was:
 
-\`\`\`text
+```text
 DEPOT_SESSION @ 0x20a0
 blob @ 0x20b2
 size 28672
@@ -359,14 +359,14 @@ size 28672
 ref at 0x11b3 -> 0x20a0
 ref at 0x11d4 -> 0x20b0
 refs found 2
-\`\`\`
+```
 
 The important discovery was:
 
-\`\`\`text
+```text
 Correct offset: 0x20b0
 Marker offset:  0x20b2
-\`\`\`
+```
 
 The actual encoded data started two bytes before the marker.
 
@@ -374,9 +374,9 @@ This was the difference between obtaining a valid decoded value and receiving me
 
 ### 8. Extracting the First Part of the Flag Using XOR
 
-With the correct offset identified, I extracted 23 bytes and XOR-decoded them using the recovered \`DEPOT_SESSION\` value as a repeating key.
+With the correct offset identified, I extracted 23 bytes and XOR-decoded them using the recovered `DEPOT_SESSION` value as a repeating key.
 
-\`\`\`python
+```python
 blob = d[0x20b0:0x20b0 + 23]
 
 sess = b'CC7F-4E2A-91D3'
@@ -387,13 +387,13 @@ token = bytes(
 )
 
 print('TOKEN', token)
-\`\`\`
+```
 
 The result was:
 
-\`\`\`text
+```text
 TOKEN b'THM{Th3_N1ght_H@s_G0n3_'
-\`\`\`
+```
 
 At this stage, I had recovered only the first portion of the flag.
 
@@ -405,55 +405,55 @@ The remaining portion was hidden in the encrypted network communication.
 
 The second forensic artifact was:
 
-\`\`\`text
+```text
 capture.pcapng
-\`\`\`
+```
 
 It contained network communications generated by Clara's laptop.
 
 The objective was to identify the suspicious communication associated with:
 
-\`\`\`text
+```text
 silent-night.thm
-\`\`\`
+```
 
 I opened a PowerShell terminal and navigated to the Wireshark installation directory:
 
-\`\`\`powershell
+```powershell
 cd "C:\Program Files\Wireshark"
-\`\`\`
+```
 
 Define the packet capture path:
 
-\`\`\`powershell
+```powershell
 $p = "C:\Users\Administrator\Desktop\artifacts\capture.pcapng"
-\`\`\`
+```
 
 Next, use TShark to summarize TCP conversations:
 
-\`\`\`powershell
+```powershell
 .\tshark.exe -r $p -q -z conv,tcp 2>$null
-\`\`\`
+```
 
 Among the numerous legitimate Microsoft, Google and Akamai connections, one private-range address stood out:
 
-\`\`\`text
+```text
 192.168.1.141:443
-\`\`\`
+```
 
 I investigated this address further to identify its TLS handshake information and Server Name Indication (SNI).
 
-\`\`\`powershell
+```powershell
 .\tshark.exe -r $p -Y "ip.addr==192.168.1.141" -T fields -e frame.number -e frame.time -e ip.src -e ip.dst -e tcp.len -e tls.handshake.type -e tls.handshake.extensions_server_name 2>$null
-\`\`\`
+```
 
 The relevant output was:
 
-\`\`\`text
+```text
 14238  ...  10.0.0.15  192.168.1.141  193  1  silent-night.thm
-\`\`\`
+```
 
-This confirmed that the suspicious connection was associated with the same hostname discovered inside \`DepotView.exe\`.
+This confirmed that the suspicious connection was associated with the same hostname discovered inside `DepotView.exe`.
 
 ### 10. Identifying the TLS Cipher Suite
 
@@ -461,21 +461,21 @@ The next step was examining the negotiated TLS cipher suite.
 
 Run:
 
-\`\`\`powershell
+```powershell
 .\tshark.exe -r $p -Y "frame.number==14240" -T fields -e tls.handshake.ciphersuite -e tls.record.version 2>$null
-\`\`\`
+```
 
 The output showed:
 
-\`\`\`text
+```text
 0x009c
-\`\`\`
+```
 
 This corresponds to:
 
-\`\`\`text
+```text
 TLS_RSA_WITH_AES_128_GCM_SHA256
-\`\`\`
+```
 
 This discovery was important.
 
@@ -483,7 +483,7 @@ Unlike modern ephemeral key-exchange configurations, this cipher suite uses RSA 
 
 If the corresponding private key can be recovered, the TLS session can potentially be decrypted from the captured handshake.
 
-The absence of a \`ServerKeyExchange\` message was consistent with this RSA key-transport configuration.
+The absence of a `ServerKeyExchange` message was consistent with this RSA key-transport configuration.
 
 ### 11. Extracting the Server Certificate
 
@@ -491,7 +491,7 @@ To investigate the RSA public key, I extracted the server certificate from the T
 
 Run:
 
-\`\`\`powershell
+```powershell
 $hex = (.\tshark.exe -r $p -Y "frame.number==14240" -T fields -e tls.handshake.certificate 2>$null).Trim()
 
 $hex = ($hex -split ',')[0] -replace ':',''
@@ -504,20 +504,20 @@ $bytes = [byte[]]($hex -split '(?<=\G..)(?!$)' | % {
     "C:\Users\Administrator\Desktop\dumps\server.der",
     $bytes
 )
-\`\`\`
+```
 
 Inspect the certificate:
 
-\`\`\`powershell
+```powershell
 certutil -dump C:\Users\Administrator\Desktop\dumps\server.der
-\`\`\`
+```
 
 The certificate contained:
 
-\`\`\`text
+```text
 CN=silent-night.thm
 O=Cypher Creek Supply Depot
-\`\`\`
+```
 
 It was also using a 1024-bit RSA key.
 
@@ -551,17 +551,17 @@ p=a-b
 q=a+b
 \]
 
-I used Python and the \`cryptography\` library to extract the RSA modulus from the certificate and perform the factorization.
+I used Python and the `cryptography` library to extract the RSA modulus from the certificate and perform the factorization.
 
 Install the dependency if required:
 
-\`\`\`bash
+```bash
 python -m pip install cryptography
-\`\`\`
+```
 
 The factorization code:
 
-\`\`\`python
+```python
 from cryptography import x509
 from math import isqrt
 
@@ -586,7 +586,7 @@ for i in range(5_000_000):
         break
 
     a += 1
-\`\`\`
+```
 
 The factorization completed successfully, revealing two unusually close prime factors.
 
@@ -604,12 +604,12 @@ d=e^{-1}\bmod \phi(n)
 
 Where the public exponent was:
 
-\`\`\`python
+```python
 e = 65537
 d = pow(e, -1, (p - 1) * (q - 1))
-\`\`\`
+```
 
-The private key was then reconstructed from the RSA parameters using the \`cryptography\` library's \`RSAPrivateNumbers\` and \`RSAPublicNumbers\` classes.
+The private key was then reconstructed from the RSA parameters using the `cryptography` library's `RSAPrivateNumbers` and `RSAPublicNumbers` classes.
 
 **Takeaway:** RSA security depends on the difficulty of factoring the modulus. Poorly generated RSA primes can expose private keys even when a standard algorithm is used.
 
@@ -631,15 +631,15 @@ The process involved:
 
 The first attempt used the traditional TLS 1.2 master-secret derivation:
 
-\`\`\`text
+```text
 client_random + server_random
-\`\`\`
+```
 
 However, the decryption failed with:
 
-\`\`\`text
+```text
 InvalidTag
-\`\`\`
+```
 
 The reason was the Extended Master Secret (EMS) extension.
 
@@ -649,33 +649,33 @@ Instead of relying only on the client and server random values, the derivation u
 
 The two derivation methods were tested:
 
-\`\`\`python
+```python
 for name, ms in (
     ("EMS", prf(pms, b"extended master secret", session_hash, 48)),
     ("normal", prf(pms, b"master secret", cr + sr, 48))
 ):
     # Attempt to derive and validate the TLS session keys.
     ...
-\`\`\`
+```
 
 The successful result was:
 
-\`\`\`text
+```text
 msg types [1, 2, 11, 14, 16]
 
 ===== EMS worked =====
-\`\`\`
+```
 
 The decrypted request was:
 
-\`\`\`http
+```http
 GET /manifest/latest HTTP/1.1
 Host: silent-night.thm
-\`\`\`
+```
 
 The corresponding server response contained a JSON manifest:
 
-\`\`\`json
+```json
 {
     "depot": "Cypher Creek Supply Depot",
     "manifest": "2.3",
@@ -684,14 +684,14 @@ The corresponding server response contained a JSON manifest:
     "encoding": "hex",
     "sealed": "dc1d91063867819b6ed4940a6eba2dede7b7a87c35058190"
 }
-\`\`\`
+```
 
 This response revealed the final missing information:
 
 - Encryption algorithm: RC4
 - Encoding: Hexadecimal
 - Key: Depot token
-- Encrypted data: The \`sealed\` value
+- Encrypted data: The `sealed` value
 
 The token recovered from the malicious DLL was therefore the key needed to decrypt the remaining flag.
 
@@ -703,21 +703,21 @@ The final step was combining both forensic discoveries.
 
 From memory:
 
-\`\`\`python
+```python
 token = b'THM{Th3_N1ght_H@s_G0n3_'
-\`\`\`
+```
 
 From the decrypted network response:
 
-\`\`\`text
+```text
 dc1d91063867819b6ed4940a6eba2dede7b7a87c35058190
-\`\`\`
+```
 
 I implemented RC4 in Python.
 
-Save the following as \`decrypt_flag.py\`:
+Save the following as `decrypt_flag.py`:
 
-\`\`\`python
+```python
 def rc4(key, data):
     S = list(range(256))
     j = 0
@@ -751,13 +751,13 @@ sealed = bytes.fromhex(
 flag = rc4(token, sealed)
 
 print("Recovered flag:", token + flag)
-\`\`\`
+```
 
 Run:
 
-\`\`\`bash
+```bash
 python decrypt_flag.py
-\`\`\`
+```
 
 The decrypted payload completed the flag.
 
@@ -765,7 +765,7 @@ The decrypted payload completed the flag.
 
 | # | Flag |
 |---|---|
-| 1 | \`THM{Th3_N1ght_H@s_G0n3_S1l3nt_Th1s_T1Me_Ar0unD}\` |
+| 1 | `THM{Th3_N1ght_H@s_G0n3_S1l3nt_Th1s_T1Me_Ar0unD}` |
 
 ## Key Lessons
 
@@ -786,7 +786,7 @@ The decrypted payload completed the flag.
 
 SQ5: Silent Night required correlating two independent forensic artifacts to reconstruct the complete incident.
 
-The memory investigation exposed the suspicious \`DepotView.exe\` process, its sideloaded \`version.dll\`, and the \`DEPOT_SESSION\` value.
+The memory investigation exposed the suspicious `DepotView.exe` process, its sideloaded `version.dll`, and the `DEPOT_SESSION` value.
 
 The network investigation identified the suspicious TLS connection, exposed the weak RSA implementation and allowed the encrypted server response to be recovered.
 

@@ -522,10 +522,3 @@ Completing all six flags made this the second Hard-difficulty room in my Cypher 
 **Six flags captured. Six different learning opportunities. One more step through the Cypher Creek investigation.**
 
 ---
-
-## References
-
-- [TryHackMe SQ6: The Matryoshka — walkthrough by Rajsegar Alagarathnam](https://medium.com/@RajPhantomVector/sq6-the-matryoshka-be94bff9ca3a)
-- [TryHackMe SQ6: The Matryoshka — Aditya Cyber](https://adityacyber.in/blog/tryhackme-sq6-the-matryoshka)
-
-*This write-up is based on an authorized TryHackMe lab and is intended for cybersecurity education. The target IP and internal addresses are lab-specific.*

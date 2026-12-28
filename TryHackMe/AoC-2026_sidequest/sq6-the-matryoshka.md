@@ -3,22 +3,20 @@
 **Platform:** TryHackMe  
 **Event:** Sidequests 2026 — Advent of Cyber 2026  
 **Difficulty:** Hard  
-**Category:** Boot2Root / Web Exploitation / Linux Privilege Escalation / Container Security  
+**Category:** Boot2Root / Infrastructure Security  
 **Points:** 90 XP  
 **Collectible:** Carabiner  
-**Room:** [SQ6: The Matryoshka](https://tryhackme.com/)
+**Room:** SQ6: The Matryoshka
 
-> This write-up documents the investigation of a layered infrastructure environment in the Cypher Creek series. The challenge begins with a public-facing Operator Portal and progresses through internal services, a telemetry-processing pipeline, a restricted SSH gateway, a deployment runner, Docker security boundaries and a separate Redis service. All testing was performed within the authorized TryHackMe lab environment.
+> This write-up documents the investigation of the layered infrastructure in SQ6: The Matryoshka. The challenge moves from a public-facing Operator Portal through internal services, a telemetry-processing pipeline, an SSH gateway, a deployment runner, Docker environments and Redis. All testing was performed within the authorized TryHackMe lab environment.
 
 ## Overview
 
 SQ6: The Matryoshka is the sixth Sidequest of Advent of Cyber 2026. The challenge focuses on understanding how multiple systems and computing environments interact, with each layer concealing another part of the infrastructure.
 
-The investigation begins with an Operator Portal exposed on a non-standard port. From there, the challenge leads into a network of internal services responsible for receiving telemetry, processing files and building manifests.
+The investigation begins with an Operator Portal exposed on a non-standard port. From there, the challenge leads into internal services responsible for receiving telemetry, processing files and building manifests.
 
-Further investigation reveals a restricted SSH gateway and a deployment system operating inside a container. The final stages explore the security implications of host filesystem mounts, container privileges and access to the Docker socket. A separate Redis service provides an additional path to one of the flags.
-
-The challenge demonstrates how weaknesses across connected components can combine to expose systems beyond the original entry point.
+Further investigation reveals a restricted SSH gateway and a deployment system operating inside a container. The later stages explore host filesystem mounts, container privileges and access to the Docker socket. A separate Redis service provides another path to a flag.
 
 ## Challenge Details
 
@@ -32,493 +30,297 @@ The challenge demonstrates how weaknesses across connected components can combin
 | Estimated duration | 60 minutes |
 | Total flags | 6 |
 | Collectible | Carabiner |
-| Main themes | SSTI, file processing, Linux permissions, Docker and Redis |
 
 ## Attack Path
 
-## 1. Understanding the environment
+### 1. Reconnaissance — Finding Open Ports
 
-The room presents what initially appears to be a telemetry node. Behind the public-facing portal is a group of services that exchange files and perform different tasks.
+After starting the room, I received a target IP address. The address in the walkthrough was:
 
-The high-level investigation path can be represented as:
+```text
+10.80.163.172
+```
 
-~~~text
-Kali Linux
-   |
-   v
-Public Operator Portal
-   |
-   v
-Internal services
-   |
-   +---- FTP Dropbox
-   |        |
-   |        v
-   |     Collector
-   |        |
-   |        v
-   |      Builder
-   |
-   +---- SSH gateway
-   |        |
-   |        v
-   |   Deployment runner
-   |        |
-   |        v
-   |   Docker / mounted host files
-   |
-   +---- Redis service
-~~~
+Your target IP may be different. Always use the IP displayed in your own TryHackMe room.
 
-The important lesson is that the services are not independent. Information accepted by one component may be processed by another, and a foothold in one environment can reveal access to a different network or service.
+Create a working directory and set the target IP:
 
-### Tools used
-
-- **Nmap** — port and service enumeration.
-- **curl** — interacting with HTTP endpoints.
-- **Python** — scripting and data handling.
-- **FTP** — examining the telemetry dropbox.
-- **SSH** — accessing the restricted gateway.
-- **Redis CLI** — inspecting the key-value store.
-- **Linux utilities** — checking files, permissions, processes, and mounts.
-- **Docker concepts and tooling** — understanding container boundaries and runtime access.
-
-## 2. Starting the machine and reconnaissance
-
-After starting the room, I received a target IP address. The address in the source walkthrough was 10.80.163.172; your assigned IP may be different.
-
-I created a working directory and set the target variable:
-
-~~~bash
+```bash
 mkdir -p ~/SQ6-Matryoshka
 cd ~/SQ6-Matryoshka
 
 export TARGET="YOUR_TARGET_IP"
-~~~
+```
 
-I then performed a full TCP port scan:
+I used Nmap to scan all TCP ports:
 
-~~~bash
+```bash
 nmap -Pn -p- -T4 -oN full-scan.txt "$TARGET"
-~~~
+```
 
-The scan identified **278 open TCP ports**. This made initial enumeration noisy, so it was important not to assume that a standard port number necessarily represented the most useful service.
+The scan identified **278 open TCP ports**.
 
-One notable service was the Operator Portal on port **5723**:
+One particularly interesting service was running on port **5723**:
 
-~~~text
+```text
 http://TARGET_IP:5723
-~~~
+```
 
-The portal provided the first entry point into the challenge.
+This was the Operator Portal and became the starting point for the investigation.
 
-**Takeaway:** An open port is only an indication that something is listening. Identify the actual service and understand its responses before deciding whether it is relevant.
+### 2. Flag 1 — Through the First Wall
 
-## 3. Flag 1 — Through the First Wall
+The Operator Portal had a status page that accepted a `node` parameter:
 
-### Server-Side Template Injection (SSTI)
+```text
+http://TARGET_IP:5723/status?node=test
+```
 
-The Operator Portal exposed a status page that accepted a node parameter:
+To check whether the input was interpreted as template syntax, I tested a simple mathematical expression:
 
-~~~text
-/status?node=test
-~~~
-
-To check whether the application interpreted user input as template syntax, I tested a harmless arithmetic expression:
-
-~~~bash
+```bash
 curl -G \
   --data-urlencode 'node={{7*7}}' \
   "http://$TARGET:5723/status"
-~~~
+```
 
-The application evaluated the expression and returned 49. This was an indication of **Server-Side Template Injection (SSTI)**.
+The application evaluated the expression and returned:
 
-SSTI occurs when an application treats user-controlled input as part of a server-side template rather than as ordinary data. In this case, the application used a Python web framework with the Jinja2 template engine.
+```text
+49
+```
 
-A vulnerable pattern can look like this:
+This indicated **Server-Side Template Injection (SSTI)**. The application used a Python web framework with the Jinja2 template engine.
 
-~~~python
-node = request.args.get("node", "")
-template = "Node status: " + node
-return render_template_string(template)
-~~~
+After gaining access to the Portal container, I inspected the application files and configuration. One important file was:
 
-The unsafe operation is concatenating user-controlled input into a template and then rendering that template. The safer approach is to keep the template fixed and pass user input as data.
-
-After obtaining access to the Portal container in the authorized lab, I inspected the application files and configuration. One useful file was:
-
-~~~text
+```text
 /etc/relay/pipeline.conf
-~~~
+```
 
-It described internal components such as the FTP dropbox, Collector, and Builder. This configuration showed that the portal was only the first layer of a larger environment.
+It described internal services, including the FTP dropbox, Collector and Builder. This showed that the Portal was connected to a larger environment.
 
-**Flag location:** The first flag was in the Portal container's application environment.
+The first flag was located in the Portal container.
 
-**Result:** Flag 1 captured.
+### 3. Flag 2 — Feed the Stream and See What It Builds
 
-## 4. Mapping the internal services
+The next stage involved the FTP service, which received telemetry log files.
 
-The Portal was connected to several Docker containers and internal services. The important components were:
+A sample telemetry record followed this format:
 
-| Component | Role |
-|---|---|
-| Portal | Public-facing website |
-| Dropbox | Receives telemetry files over FTP |
-| Collector | Reads and normalizes incoming records |
-| Builder | Processes normalized data and creates manifests |
-| Gate | Provides restricted SSH access |
-| Cache | Stores data in Redis |
-
-This discovery changed the direction of the investigation. Instead of treating the portal as the whole target, I followed the data and configuration references to understand how the internal components interacted.
-
-## 5. Flag 2 — Feed the Stream and See What It Builds
-
-### Following the telemetry pipeline
-
-The FTP service accepted telemetry log files. A sample record followed this general format:
-
-~~~text
+```text
 2024-03-11T09:14:02|creekside_inn|heartbeat ok
 2024-03-11T09:14:08|millpond_house|batch accepted
-~~~
+```
 
 Each line contained three fields:
 
-~~~text
+```text
 timestamp|source|message
-~~~
+```
 
-The processing flow was:
+The processing pipeline worked as follows:
 
-~~~text
-Upload .log file
-      |
-      v
-FTP Dropbox
-      |
-      v
-Collector reads the file
-      |
-      v
-Records are normalized
-      |
-      v
-Builder processes relevant files
-~~~
+```text
+Upload a .log file
+        |
+        v
+    FTP Dropbox
+        |
+        v
+      Collector
+        |
+        v
+  Normalized records
+        |
+        v
+      Builder
+```
 
-The Collector generated a receipt after processing certain uploads. A receipt included information such as the number of lines read and records normalized. This helped confirm whether the input had been accepted and processed.
+The Collector generated a receipt after processing certain uploaded files.
 
-### Investigating source names and paths
+I noticed that different values in the source field produced different results. For example:
 
-I compared the behaviour of different source-field values. For example, a nested value such as:
-
-~~~text
+```text
 sq6_newbranch/child
-~~~
+```
 
-was processed, while another value:
+was processed successfully, while:
 
-~~~text
+```text
 manifests/child
-~~~
+```
 
 did not produce the expected receipt.
 
-These differences suggested that the source field influenced filesystem paths and that some names conflicted with existing files or directories. This is an important input-validation issue: an application should not let untrusted data determine arbitrary filesystem destinations.
+This suggested that the source field could influence filesystem paths.
 
-### The Builder and YAML processing
+The Builder monitored the following directory:
 
-The Builder monitored a manifest directory:
-
-~~~text
+```text
 /ingest/normalized/manifests
-~~~
+```
 
-The relevant manifests used the YAML .yml extension. YAML is commonly used for configuration because it is human-readable, but the way a YAML document is parsed matters.
+The relevant manifest files used the YAML `.yml` extension. The Builder's unsafe YAML parsing could interpret Python-specific instructions rather than treating the content only as data.
 
-An unsafe YAML loader can interpret Python-specific object instructions instead of treating the document strictly as data. If an attacker can control a file that a privileged or sensitive worker later parses, the file-processing pipeline may become an execution path.
+Following the uploaded file from the FTP dropbox through the Collector and into the Builder led to the second flag. The flag was located in the Builder environment, not the original Portal.
 
-The key investigation questions were:
+### 4. Flag 3 — A Shell That Isn't a Shell
 
-1. What format does the Collector expect?
-2. Where are normalized records written?
-3. Can the source field influence the destination path?
-4. Which manifest files does the Builder process?
-5. How does the Builder handle unexpected YAML content?
+The next stage involved an SSH gateway running on a non-standard port.
 
-The second flag belonged to the **Builder environment**, not the original Portal. Following the uploaded data through the Collector and into the Builder was the important part of this stage.
+The connection format was:
 
-**Result:** Flag 2 captured.
-
-## 6. Flag 3 — A Shell That Isn't a Shell
-
-### Accessing the SSH gateway
-
-The next stage involved an SSH gateway listening on a non-standard port. The connection format was:
-
-~~~bash
+```bash
 ssh -p 4117 relay@"$TARGET"
-~~~
+```
 
-The account credentials were associated with deployment configuration discovered during the Builder investigation.
+After connecting, the environment used a restricted Bash shell called `rbash`.
 
-After connecting, the environment presented a restricted Bash shell (rbash). A restricted shell limits commands and operations that a user can perform, but it is only one part of a security boundary.
+I examined the allowed commands and paid particular attention to:
 
-### Investigating allowed commands
+```text
+vi
+```
 
-I examined the available commands and paid particular attention to vi, a terminal text editor. Some editors provide features that can invoke external commands, so allowing an editor in a restricted environment can undermine the intended restrictions if it is not configured safely.
+Some text editors support external command execution, which can create a way around restricted shell environments.
 
-The gateway also contained a helper executable:
+The gateway also contained a special executable:
 
-~~~text
+```text
 /usr/local/bin/relay-token
-~~~
+```
 
 I inspected its permissions:
 
-~~~bash
+```bash
 ls -la /usr/local/bin/relay-token
-~~~
+```
 
-The SUID bit is important because an executable with SUID permissions can run with the effective user ID of the file owner. A privileged helper must therefore be reviewed carefully: its behaviour may expose capabilities beyond those of the account invoking it.
+The executable's SUID permissions were important because an SUID program can run with the effective user ID of its owner.
 
-The investigation of the restricted command environment and the helper program led to the third flag.
+Investigating the allowed commands and the helper program led to the third flag.
 
-**Result:** Flag 3 captured.
+### 5. Flag 4 — Out of the Box
 
-## 7. Flag 4 — Out of the Box
+From the SSH gateway, I discovered an internal deployment runner at:
 
-### Investigating the deployment runner
-
-From the SSH gateway, I discovered another internal network and a deployment runner at:
-
-~~~text
+```text
 172.20.0.2:8000
-~~~
+```
 
-The runner exposed a deployment endpoint:
+The deployment interface exposed:
 
-~~~text
+```text
 POST /deploy
-~~~
+```
 
-Deployment runners are designed to automate operational tasks such as updating applications, restarting services, or executing maintenance operations. Because they can perform powerful actions, their interfaces should be authenticated and tightly restricted.
+The runner operated inside a container but had access to a mounted filesystem at:
 
-### Container mounts and host filesystems
-
-The deployment runner operated inside a container but had access to a filesystem mounted at:
-
-~~~text
+```text
 /host
-~~~
+```
 
-A Docker mount makes a host or other filesystem path available inside a container. This is useful for legitimate operational tasks, but mounting sensitive host directories into an application container can weaken isolation.
+A Docker mount can make host filesystem paths available inside a container. If sensitive host directories are mounted unnecessarily, a compromised application inside the container may gain access to resources outside its intended environment.
 
-The key question was not simply whether the runner was inside a container. It was what resources had been made available to it through mounts and what actions its deployment interface could perform.
+Investigating the deployment runner and its host-mounted filesystem led to the fourth flag.
 
-The fourth flag was associated with investigating the runner's execution environment and the host-mounted filesystem.
+### 6. Flag 5 — Past the Last Wall
 
-**Result:** Flag 4 captured.
+This stage focused on the difference between root privileges inside a container and root privileges on the host.
 
-## 8. Flag 5 — Past the Last Wall
+I checked the current user with:
 
-### Container root is not automatically host root
-
-One of the central lessons in this stage was the difference between having root privileges inside a container and controlling the underlying host.
-
-On Linux, the root account normally has UID 0. The current identity can be checked with:
-
-~~~bash
+```bash
 id
-~~~
+```
 
-However, a process reporting UID 0 inside a container does not automatically have unrestricted access to the host. Container isolation, Linux capabilities, filesystem mounts, and security profiles all affect what the process can do.
+A process running as UID 0 inside a container does not automatically have unrestricted access to the host. Container isolation, Linux capabilities, filesystem mounts and security profiles all affect what it can access.
 
-### AppArmor and runtime restrictions
+The environment also used AppArmor, a Linux security module that restricts what applications can access or execute.
 
-AppArmor is a Linux security module that applies security profiles to restrict what programs can access or execute. In this environment, restrictions protected certain files even when the process had elevated privileges inside the container.
+Another important discovery was the Docker socket:
 
-### The Docker socket
-
-A particularly important resource was:
-
-~~~text
+```text
 /host/run/docker.sock
-~~~
+```
 
-The Docker socket is a communication endpoint used to access the Docker daemon. The daemon manages containers and their configurations. Access to this socket is highly sensitive because it can provide substantial control over the container runtime.
+The Docker socket allows programs to communicate with the Docker daemon, which manages containers. Access to the socket is sensitive because it can provide substantial control over the container runtime.
 
-This is why exposing the Docker socket to an application container can undermine the isolation that containers are intended to provide. The security impact depends on the daemon's configuration and the permissions available to the process accessing the socket.
+Investigating the container permissions, mounted host resources and Docker socket led to the fifth flag.
 
-The final part of this stage involved understanding the relationship between:
+### 7. Flag 6 — The One Service Standing All Alone
 
-- The deployment container's privileges.
-- The mounted host filesystem.
-- AppArmor and other container restrictions.
-- The Docker socket and runtime management.
-- The protected vault.
+The final flag followed a separate path through Redis.
 
-The fifth flag reinforced that container security is not determined by the process identity alone.
+The Redis service was discovered at:
 
-**Result:** Flag 5 captured.
-
-## 9. Flag 6 — The One Service Standing All Alone
-
-The final flag followed a separate path through Redis rather than continuing the main container chain.
-
-### Redis enumeration
-
-Redis is an in-memory key-value data store. It stores values under named keys, making it useful for caching and other application data.
-
-The Redis service discovered in the lab was at:
-
-~~~text
+```text
 172.18.0.9:6379
-~~~
+```
 
-Once connected through the authorized lab foothold, I used Redis commands to inspect the database.
+After connecting through the authorized lab foothold, I used Redis commands to inspect the database.
 
 Check the number of keys:
 
-~~~bash
+```bash
 redis-cli DBSIZE
-~~~
+```
 
-List keys using the scan interface:
+List keys:
 
-~~~bash
+```bash
 redis-cli --scan
-~~~
+```
 
 Retrieve a string value:
 
-~~~bash
+```bash
 redis-cli GET key_name
-~~~
+```
 
 Two relevant keys were:
 
-~~~text
+```text
 cypher:note
 cypher:side_flag
-~~~
+```
 
-The note provided context about the unusual port arrangement, while the other key contained the challenge's side-flag data.
+The note provided information about the unusual port arrangement, while the other key contained the challenge's side-flag data.
 
-This stage was a useful reminder that not every finding has to be part of one continuous attack chain. A separate service with weak access controls can expose important information independently.
+This completed the sixth flag.
 
-**Result:** Flag 6 captured.
+## Flag
 
-## 10. Completion summary
-
-| Flag | Objective | Status |
-|---:|---|---|
-| 1 | Through the First Wall | Captured |
-| 2 | Feed the Stream and See What It Builds | Captured |
-| 3 | A Shell That Isn't a Shell | Captured |
-| 4 | Out of the Box | Captured |
-| 5 | Past the Last Wall | Captured |
-| 6 | The One Service Standing All Alone | Captured |
-
-**Final result: 6/6 flags — 90 points — 100% completion.**
-
-## 11. Flag references
-
-The six flags below were submitted successfully. They are placed inside expandable spoiler sections so readers can choose whether to reveal them.
-
-<details>
-<summary>Flag 1 — Through the First Wall</summary>
-
-~~~text
-THM{the_portal_was_only_the_first_wall}
-~~~
-
-</details>
-
-<details>
-<summary>Flag 2 — Feed the Stream and See What It Builds</summary>
-
-~~~text
-THM{the_stream_compiles_what_you_feed_it}
-~~~
-
-</details>
-
-<details>
-<summary>Flag 3 — A Shell That Isn't a Shell</summary>
-
-~~~text
-THM{a_shell_that_isnt_a_shell}
-~~~
-
-</details>
-
-<details>
-<summary>Flag 4 — Out of the Box</summary>
-
-~~~text
-THM{the_socket_was_the_skeleton_key}
-~~~
-
-</details>
-
-<details>
-<summary>Flag 5 — Past the Last Wall</summary>
-
-~~~text
-THM{root_in_a_box_is_not_root_on_the_mountain}
-~~~
-
-</details>
-
-<details>
-<summary>Flag 6 — The One Service Standing All Alone</summary>
-
-~~~text
-THM{nothing_in_this_town_is_where_it_should_be}
-~~~
-
-</details>
-
-## 12. Security lessons and remediation
-
-| Security issue | Defensive measure |
+| # | Flag |
 |---|---|
-| Server-Side Template Injection | Keep templates fixed; pass user input as data and avoid rendering untrusted template strings. |
-| Unsafe filesystem paths | Validate path components, normalize paths, and restrict writes to approved directories. |
-| Unsafe YAML processing | Use safe YAML loaders and validate the expected data structure. |
-| Restricted-shell weaknesses | Enforce authorization outside the shell and remove dangerous utilities from restricted command sets. |
-| Risky SUID executables | Audit privileged binaries, minimize SUID use, and review helper-program behaviour. |
-| Exposed deployment interfaces | Require strong authentication, authorization, logging, and strict command allowlists. |
-| Sensitive host mounts | Avoid mounting host paths unless required; use read-only and narrowly scoped mounts where possible. |
-| Docker socket exposure | Do not expose the Docker daemon socket to ordinary application containers; use least-privilege alternatives. |
-| Redis exposure | Restrict network reachability, require authentication where appropriate, and apply least-privilege access. |
+| 1 | `THM{the_portal_was_only_the_first_wall}` |
+| 2 | `THM{the_stream_compiles_what_you_feed_it}` |
+| 3 | `THM{a_shell_that_isnt_a_shell}` |
+| 4 | `THM{the_socket_was_the_skeleton_key}` |
+| 5 | `THM{root_in_a_box_is_not_root_on_the_mountain}` |
+| 6 | `THM{nothing_in_this_town_is_where_it_should_be}` |
 
-The common theme is that small weaknesses can combine. A portal vulnerability, an unsafe file-processing worker, an over-permissive deployment interface, and access to a container runtime can create a much larger security problem when they are connected.
+## Key Lessons
 
-## 13. What I learned
+- **Server-Side Template Injection:** User input should not be interpreted as server-side template code.
+- **File Processing:** Validate filenames and paths, and use safe YAML loaders when processing untrusted files.
+- **Linux Permissions:** Restricted shells and SUID executables must be configured carefully.
+- **Container Security:** Root inside a container does not automatically mean root on the host.
+- **Docker Socket:** Access to the Docker daemon socket can expose powerful container-management capabilities.
+- **Redis Security:** Internal databases should have appropriate authentication and network restrictions.
+- **Enumeration:** Following the relationships between services can reveal paths that are not visible from the initial entry point.
 
-1. **Enumeration matters.** A large port list needs structured investigation rather than random probing.
-2. **Follow the data.** Tracing a file from upload to processing can reveal relationships between otherwise hidden services.
-3. **Configuration files are valuable evidence.** They can explain internal service names, paths, and dependencies.
-4. **Input handling matters beyond web forms.** Filenames, YAML documents, and telemetry fields can all become security-sensitive inputs.
-5. **Restricted shells are not complete security boundaries.** The permitted programs and their features matter.
-6. **Linux privileges require context.** SUID permissions and container root access must be evaluated alongside other controls.
-7. **Container isolation can be weakened by mounts and runtime access.** In particular, Docker socket exposure deserves careful attention.
-8. **Independent services matter.** Redis exposed a separate path to the final flag.
+## Completion
 
-## Conclusion
+SQ6: The Matryoshka involved investigating a public-facing portal, internal services, a telemetry-processing pipeline, an SSH gateway, a deployment runner, Docker security boundaries and Redis.
 
-SQ6: The Matryoshka was a challenging and valuable room because it required following a chain of connected systems rather than focusing on one standalone vulnerability.
+The challenge demonstrated how weaknesses across connected components can combine to expose systems beyond the original entry point.
 
-The investigation began with a public-facing website and expanded into internal services, a telemetry pipeline, an SSH gateway, a deployment runner, container security boundaries, and Redis.
+Successfully recovered **6/6 flags**, earning 90 points and collecting the Carabiner.
 
-The most important lesson was to understand the relationship between each environment: what it can access, what it trusts, and where its security boundaries are.
-
-Completing all six flags made this the second Hard-difficulty room in my Cypher Creek Side Quest journey.
-
-**Six flags captured. Six different learning opportunities. One more step through the Cypher Creek investigation.**
+**SQ6: The Matryoshka — Completed.**
 
 ---
+
+*Write-up by LordKraken*

@@ -1,27 +1,40 @@
-# SQ6: The Matryoshka — TryHackMe Advent of Cyber 2026
+# SQ6: The Matryoshka
 
-> **Side Quest 06/10 · Hard · 90 points · 6 flags · Completed 6/6**
+**Platform:** TryHackMe  
+**Event:** Sidequests 2026 — Advent of Cyber 2026  
+**Difficulty:** Hard  
+**Category:** Boot2Root / Web Exploitation / Linux Privilege Escalation / Container Security  
+**Points:** 90 XP  
+**Collectible:** Carabiner  
+**Room:** [SQ6: The Matryoshka](https://tryhackme.com/)
 
-This write-up documents my completion of SQ6: The Matryoshka, the sixth Side Quest in TryHackMe Advent of Cyber 2026. Inspired by Russian nesting dolls, the room follows a chain of interconnected services and isolated environments, with each layer revealing another part of the infrastructure.
+> This write-up documents the investigation of a layered infrastructure environment in the Cypher Creek series. The challenge begins with a public-facing Operator Portal and progresses through internal services, a telemetry-processing pipeline, a restricted SSH gateway, a deployment runner, Docker security boundaries and a separate Redis service. All testing was performed within the authorized TryHackMe lab environment.
 
-The investigation moves from a public-facing web portal into internal services, a file-processing pipeline, a restricted SSH gateway, a deployment runner, Docker-related host access, and a separate Redis service.
+## Overview
 
-**Lab safety:** All testing described here was performed against the authorized TryHackMe room. Target and internal IP addresses are lab-specific and may differ between deployments.
+SQ6: The Matryoshka is the sixth Sidequest of Advent of Cyber 2026. The challenge focuses on understanding how multiple systems and computing environments interact, with each layer concealing another part of the infrastructure.
 
-## Challenge information
+The investigation begins with an Operator Portal exposed on a non-standard port. From there, the challenge leads into a network of internal services responsible for receiving telemetry, processing files and building manifests.
 
-| Item | Details |
+Further investigation reveals a restricted SSH gateway and a deployment system operating inside a container. The final stages explore the security implications of host filesystem mounts, container privileges and access to the Docker socket. A separate Redis service provides an additional path to one of the flags.
+
+The challenge demonstrates how weaknesses across connected components can combine to expose systems beyond the original entry point.
+
+## Challenge Details
+
+| Property | Value |
 |---|---|
+| Challenge | SQ6: The Matryoshka |
 | Platform | TryHackMe |
-| Room | SQ6: The Matryoshka |
-| Event | Advent of Cyber 2026 |
-| Series | Cypher Creek |
-| Side Quest | 06/10 |
+| Category | Boot2Root / Infrastructure Security |
 | Difficulty | Hard |
-| Points | 90 |
-| Flags | 6 |
-| Equipment | Carabiner |
-| Completion | 100% |
+| Points | 90 XP |
+| Estimated duration | 60 minutes |
+| Total flags | 6 |
+| Collectible | Carabiner |
+| Main themes | SSTI, file processing, Linux permissions, Docker and Redis |
+
+## Attack Path
 
 ## 1. Understanding the environment
 
